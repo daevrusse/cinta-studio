@@ -16,6 +16,12 @@ const LANGS = { spanish: 'Español', english: 'Inglés', portuguese: 'Portugués
 
 const opts = { model: 'onnx-community/whisper-base', language: 'spanish', maxWords: 7, replace: true };
 
+// Estilo de subtítulos "karaoke" (palabra activa resaltada), usado también por Idea → Video.
+export const KARAOKE_STYLE = {
+  font: 'Anton', color: '#FFFFFF', bgOpacity: 0, strokeWidth: 7, stroke: '#000000', uppercase: true, bold: false,
+  position: 0.7, maxWidth: 0.8, karaoke: true, highlight: '#FFE14D', karaokeBox: false,
+};
+
 function subTrack() { return state.project.tracks.find((t) => t.kind === 'subtitle'); }
 function subs() { return (subTrack()?.items || []).slice().sort((a, b) => a.start - b.start); }
 
@@ -92,17 +98,22 @@ export function render(root) {
       slider('Posición vertical', { min: 5, max: 95, value: Math.round(s.position * 100), unit: '%', onInput: (v) => { s.position = v / 100; } }),
       slider('Ancho máximo', { min: 30, max: 100, value: Math.round(s.maxWidth * 100), unit: '%', onInput: (v) => { s.maxWidth = v / 100; } }),
       toggle('Negrita', s.bold, (v) => { s.bold = v; }),
-      toggle('MAYÚSCULAS', s.uppercase, (v) => { s.uppercase = v; }));
+      toggle('MAYÚSCULAS', s.uppercase, (v) => { s.uppercase = v; }),
+      toggle('Resaltar palabra por palabra (karaoke)', !!s.karaoke, (v) => { s.karaoke = v; }),
+      color('Color de la palabra activa', s.highlight || '#FFE14D', (v) => { s.highlight = v; }),
+      toggle('Palabra activa dentro de una caja', !!s.karaokeBox, (v) => { s.karaokeBox = v; }));
   };
   void st;
   drawStyle();
 
   const presets = h('div', { class: 'chips small' }, [
-    ['Clásico', { font: 'Montserrat', color: '#FFFFFF', bgColor: '#000000', bgOpacity: 0.55, strokeWidth: 0, uppercase: false, bold: true }],
-    ['Contorno', { font: 'Montserrat', color: '#FFFFFF', bgOpacity: 0, strokeWidth: 6, stroke: '#000000', uppercase: false, bold: true }],
-    ['Reels', { font: 'Anton', color: '#FFE14D', bgOpacity: 0, strokeWidth: 7, stroke: '#000000', uppercase: true, bold: false, position: 0.62 }],
-    ['Caja', { font: 'Manrope', color: '#111111', bgColor: '#FFFFFF', bgOpacity: 1, strokeWidth: 0, uppercase: false, bold: true }],
-    ['Cine', { font: 'Inter', color: '#F1E4C3', bgOpacity: 0, strokeWidth: 0, uppercase: false, bold: false, position: 0.9 }],
+    ['Clásico', { font: 'Montserrat', color: '#FFFFFF', bgColor: '#000000', bgOpacity: 0.55, strokeWidth: 0, uppercase: false, bold: true, karaoke: false }],
+    ['Contorno', { font: 'Montserrat', color: '#FFFFFF', bgOpacity: 0, strokeWidth: 6, stroke: '#000000', uppercase: false, bold: true, karaoke: false }],
+    ['Reels', { font: 'Anton', color: '#FFE14D', bgOpacity: 0, strokeWidth: 7, stroke: '#000000', uppercase: true, bold: false, position: 0.62, karaoke: false }],
+    ['Karaoke', KARAOKE_STYLE],
+    ['Karaoke caja', { ...KARAOKE_STYLE, karaokeBox: true, highlight: '#3DDC97', karaokeBoxText: '#000000' }],
+    ['Caja', { font: 'Manrope', color: '#111111', bgColor: '#FFFFFF', bgOpacity: 1, strokeWidth: 0, uppercase: false, bold: true, karaoke: false }],
+    ['Cine', { font: 'Inter', color: '#F1E4C3', bgOpacity: 0, strokeWidth: 0, uppercase: false, bold: false, position: 0.9, karaoke: false }],
   ].map(([n, p]) => h('button', { type: 'button', class: 'chip', onclick: () => commit(() => { Object.assign(state.project.subtitleStyle, p); drawStyle(); }) }, n)));
 
   root.append(
