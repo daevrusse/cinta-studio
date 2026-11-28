@@ -15,6 +15,7 @@ import { STYLES, imageUrl, fetchImage } from './generate.js';
 import { setAspect } from './canvas.js';
 import { KARAOKE_STYLE } from './subtitles.js';
 import { seek } from '../player.js';
+import { transcribe } from '../transcribe.js';
 
 const FORMATS = {
   explainer: ['Explicativo', 'Explica UNA idea concreta y útil, paso a paso, con un ejemplo real.', 'cinematic'],
@@ -38,6 +39,43 @@ const opts = {
   format: 'explainer', duration: 45, aspect: '9:16', style: 'cinematic', voice: 'kokoro:ef_dora', rate: 1.08,
   karaoke: true, punch: true, whoosh: true, ding: true, progressBar: false, music: '', musicVol: 12,
 };
+
+// Fórmula de estilo de un video de referencia ("Copiar estilo"). Solo estructura, nunca contenido.
+let styleRef = null;
+
+async function analyzeStyle({ title, author, description, transcript, duration }) {
+  const text = transcript.length > 14000 ? `${transcript.slice(0, 14000)}…` : transcript;
+  const sys = 'Eres analista de contenido viral. Desarmas un video exitoso en su fórmula reutilizable: tipo de gancho, estructura, ritmo, tono y cierre. '
+    + 'Describes la FÓRMULA de forma abstracta, sin copiar frases ni datos del video. Respondes SOLO con JSON válido en español.';
+  const user = `Video de referencia: "${title || 'sin título'}"${author ? ` de ${author}` : ''}${duration ? ` (${Math.round(duration)} s)` : ''}.
+${description ? `Descripción: ${description.slice(0, 800)}\n` : ''}Transcripción:
+${text || '(no disponible: analiza a partir del título y la descripción)'}
+
+Devuelve:
+{"resumen":"de qué trata en una frase","gancho":"qué tipo de gancho usa y por qué atrapa (sin copiarlo)","estructura":["paso 1","paso 2","..."],
+"ritmo":"duración aproximada de cada bloque y velocidad","tono":"","recursos":["recursos de retención que usa"],"cierre":"cómo termina y qué pide",
+"formula":"la plantilla reutilizable en 1 o 2 frases"}`;
+  const d = await chatJSON([{ role: 'system', content: sys }, { role: 'user', content: user }], { temperature: 0.4 });
+  return {
+    titulo: title || 'Video de referencia', duracion: duration || 0,
+    resumen: String(d.resumen || ''), gancho: String(d.gancho || ''), estructura: (d.estructura || []).map(String).slice(0, 10),
+    ritmo: String(d.ritmo || ''), tono: String(d.tono || ''), recursos: (d.recursos || []).map(String).slice(0, 8),
+    cierre: String(d.cierre || ''), formula: String(d.formula || ''),
+  };
+}
+
+function styleBrief() {
+  if (!styleRef) return '';
+  const r = styleRef;
+  return `\nImita la FÓRMULA de un video exitoso (solo la estructura y el ritmo; NO copies frases, datos ni el tema del original):
+- Gancho: ${r.gancho}
+- Estructura: ${r.estructura.join(' → ')}
+- Ritmo: ${r.ritmo}
+- Tono: ${r.tono}
+- Recursos: ${r.recursos.join('; ')}
+- Cierre: ${r.cierre}
+- Fórmula: ${r.formula}\n`;
+}
 
 // ---------- utilidades ----------
 const wordsOf = (s) => String(s || '').trim().split(/\s+/).filter(Boolean);
@@ -92,7 +130,7 @@ async function writeScript({ topic, extra }) {
   const user = `Tema o idea: ${topic}
 Formato: ${FORMATS[opts.format][0]}. ${guide}
 Duración objetivo: ${opts.duration} segundos (unas ${words} palabras de narración en total), repartidas en unas ${nScenes} escenas.
-${extra ? `Aporte propio del creador que DEBE aparecer con sus palabras (opinión, experiencia o dato local): ${extra}\n` : ''}
+${styleBrief()}${extra ? `Aporte propio del creador que DEBE aparecer con sus palabras (opinión, experiencia o dato local): ${extra}\n` : ''}
 Reglas de retención:
 - La escena 1 es el gancho: en menos de 2 segundos plantea una pregunta, una afirmación audaz o un dato. Nada de saludos ni "en este video".
 - Cada escena dura unos 3 a 4 segundos (8 a 14 palabras). Una sola idea por escena.
@@ -204,6 +242,57 @@ export function render(root) {
   const scriptBox = h('div');
   const seoBox = h('div');
 
+  // ---- copiar estilo ----
+  const refUrl = h('input', { type: 'text', class: 'text-in', placeholder: 'https://www.youtube.com/shorts/…' });
+  const refText = h('textarea', { rows: 3, placeholder: 'O pega aquí la transcripción del video (en YouTube: ⋯ › Mostrar transcripción)' });
+  const refFile = h('input', { type: 'file', accept: 'video/*,audio/*', class: 'hidden', onchange: (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) analyze({ file: f }); } });
+  const refBox = h('div');
+  const refStatus = h('p', { class: 'hint hidden' });
+  const drawRef = () => {
+    if (!styleRef) { refBox.replaceChildren(); return; }
+    const r = styleRef;
+    refBox.replaceChildren(h('div', { class: 'av-scene' },
+      h('div', { class: 'av-scene-head' }, h('b', null, `Estilo: ${r.titulo.slice(0, 60)}`),
+        h('button', { type: 'button', class: 'icon-btn sm', title: 'Quitar estilo', onclick: () => { styleRef = null; drawRef(); } }, icon('x', 14))),
+      h('small', null, h('b', null, 'Fórmula: '), r.formula),
+      h('small', { class: 'muted' }, h('b', null, 'Gancho: '), r.gancho),
+      h('small', { class: 'muted' }, h('b', null, 'Estructura: '), r.estructura.join(' → ')),
+      h('small', { class: 'muted' }, h('b', null, 'Cierre: '), r.cierre),
+      h('small', { class: 'muted' }, 'Tu próximo guion seguirá esta fórmula con tu propio tema.')));
+  };
+  const refBtn = btn('Analizar estilo', { icon: 'search', cls: 'ghost full', onClick: () => analyze({}) });
+
+  async function analyze({ file }) {
+    if (busy) return;
+    const url = refUrl.value.trim(), pasted = refText.value.trim();
+    if (!file && !url && !pasted) { toast('Pega un enlace, una transcripción o sube el video de referencia', 'info'); return; }
+    lock(true); refBtn.disabled = true;
+    const say = (t) => { refStatus.textContent = t; refStatus.classList.remove('hidden'); };
+    try {
+      let info = { title: '', author: '', description: '', transcript: pasted, duration: 0 };
+      if (file) {
+        const segs = await transcribe(file, { onStatus: (t) => t && say(t) });
+        info = { ...info, title: file.name, transcript: segs.map((x) => x.text).join(' '), duration: segs.at(-1)?.e || 0 };
+      } else if (url && !pasted) {
+        say('Leyendo el video de YouTube…');
+        const r = await fetch(`/api/yt?url=${encodeURIComponent(url)}`);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'No se pudo leer el video');
+        info = { title: d.title, author: d.author, description: d.description, duration: d.duration, transcript: (d.transcript || []).map((x) => x.text).join(' ') };
+        if (!info.transcript) toast('Ese video no tiene transcripción pública: analizo título y descripción. Para un análisis completo, pega la transcripción o sube el video.', 'info', 8000);
+      }
+      say('Analizando la fórmula del video…');
+      styleRef = await analyzeStyle(info);
+      drawRef();
+      refStatus.classList.add('hidden');
+      toast('Estilo listo. Ahora escribe tu idea y crea el video.', 'success');
+    } catch (e) {
+      console.error(e);
+      toast(`No se pudo analizar: ${e.message}`, 'error', 7000);
+      refStatus.classList.add('hidden');
+    } finally { lock(false); refBtn.disabled = false; }
+  }
+
   const fullBtn = btn('Crear video completo', { icon: 'wand', cls: 'primary full', onClick: () => run(true) });
   const scriptBtn = btn('Solo escribir el guion', { icon: 'type', cls: 'ghost full', onClick: () => run(false) });
 
@@ -233,13 +322,13 @@ export function render(root) {
     const total = script.escenas.reduce((a, s) => a + wordsOf(s.narracion).length, 0);
     const rows = script.escenas.map((s, i) => {
       const ta = h('textarea', { rows: 2, value: s.narracion, oninput: (e) => { s.narracion = e.target.value; } });
-      const vi = h('input', { type: 'text', value: s.visual, placeholder: 'Imagen (en inglés)', oninput: (e) => { s.visual = e.target.value; } });
+      const vi = h('input', { type: 'text', class: 'text-in', value: s.visual, placeholder: 'Imagen (en inglés)', oninput: (e) => { s.visual = e.target.value; } });
       return h('div', { class: 'av-scene' },
         h('div', { class: 'av-scene-head' }, h('b', null, i === 0 ? 'Gancho' : i === script.escenas.length - 1 ? 'Cierre' : `Escena ${i + 1}`),
           h('button', { type: 'button', class: 'icon-btn sm', title: 'Quitar escena', onclick: () => { script.escenas.splice(i, 1); drawScript(); } }, icon('x', 14))),
         ta, vi);
     });
-    const hook = h('input', { type: 'text', value: script.gancho, placeholder: 'Texto grande del inicio', oninput: (e) => { script.gancho = e.target.value; } });
+    const hook = h('input', { type: 'text', class: 'text-in', value: script.gancho, placeholder: 'Texto grande del inicio', oninput: (e) => { script.gancho = e.target.value; } });
     scriptBox.replaceChildren(section(`Guion · ${script.escenas.length} escenas · ~${fmtDur(total / 2.4)}`,
       h('label', { class: 'mini-label' }, 'Texto en pantalla al inicio'), hook,
       ...rows,
@@ -419,6 +508,11 @@ export function render(root) {
   }
 
   root.append(
+    section('Copiar estilo de un video (opcional)',
+      h('p', { class: 'hint' }, 'Pega un video que te guste. La IA saca su fórmula (gancho, estructura, ritmo, cierre) y tu video la usa con tu propio tema. No copia el contenido.'),
+      refUrl, refText,
+      h('div', { class: 'btn-row' }, refBtn, btn('Subir video', { icon: 'upload', cls: 'ghost', onClick: () => refFile.click() })),
+      refFile, refStatus, refBox),
     section('Idea → Video',
       h('p', { class: 'hint' }, 'Escribe una idea y la IA arma el guion, la voz, las imágenes, los subtítulos y la edición. Luego lo ajustas como cualquier proyecto.'),
       topic,
