@@ -579,3 +579,5 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; font-weight: 5
 .av-copy span { flex: 1; }
 .av-thumb { display: flex; flex-direction: column; gap: 8px; }
 .av-thumb img { width: 100%; border-radius: 8px; aspect-ratio: 16 / 9; object-fit: cover; }
+.sh-video { width: 100%; max-height: 180px; border-radius: 8px; background: #000; }
+.sh-score { font-weight: 800; color: var(--text); }
