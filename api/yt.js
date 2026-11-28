@@ -55,14 +55,30 @@ export default async function handler(req) {
     out.author = vd.author || '';
     out.description = (vd.shortDescription || '').slice(0, 3000);
     out.duration = +vd.lengthSeconds || 0;
-    const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    // Las URLs de subtítulos de la página web suelen exigir un token; las del cliente Android no.
+    let tracks = [];
+    try {
+      const ir = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip' },
+        body: JSON.stringify({ context: { client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 30, hl: 'es' } }, videoId: id }),
+      });
+      const ij = ir.ok ? await ir.json() : null;
+      tracks = ij?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+      if (!out.title && ij?.videoDetails) {
+        out.title = ij.videoDetails.title || ''; out.author = ij.videoDetails.author || '';
+        out.description = (ij.videoDetails.shortDescription || '').slice(0, 3000); out.duration = +ij.videoDetails.lengthSeconds || 0;
+      }
+    } catch { /* se intenta con la página */ }
+    if (!tracks.length) tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
     const pick = tracks.find((t) => t.languageCode?.startsWith('es') && t.kind !== 'asr')
       || tracks.find((t) => t.languageCode?.startsWith('es'))
       || tracks.find((t) => t.languageCode?.startsWith('en'))
       || tracks[0];
     if (pick?.baseUrl) {
       out.captions = true;
-      const cr = await fetch(`${pick.baseUrl}&fmt=json3`, { headers: { 'user-agent': UA } });
+      const base = pick.baseUrl.replace(/&fmt=[^&]*/, '');
+      const cr = await fetch(`${base}&fmt=json3`, { headers: { 'user-agent': UA } });
       const txt = cr.ok ? await cr.text() : '';
       if (txt) {
         try {
@@ -72,6 +88,17 @@ export default async function handler(req) {
             if (text) out.transcript.push({ s: (ev.tStartMs || 0) / 1000, e: ((ev.tStartMs || 0) + (ev.dDurationMs || 0)) / 1000, text });
           }
         } catch { /* sin transcripción */ }
+      }
+      if (!out.transcript.length) {
+        // formato XML clásico: <text start="1.2" dur="3.4">…</text>
+        const xr = await fetch(base, { headers: { 'user-agent': UA } });
+        const xml = xr.ok ? await xr.text() : '';
+        const dec = (t) => t.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+        for (const m of xml.matchAll(/<(?:text|p) [^>]*?(?:start|t)="([\d.]+)"[^>]*?(?:dur|d)="([\d.]+)"[^>]*>([\s\S]*?)<\/(?:text|p)>/g)) {
+          const ms = m[0].startsWith('<p') ? 1000 : 1;
+          const text = dec(m[3]);
+          if (text) out.transcript.push({ s: +m[1] / ms, e: (+m[1] + +m[2]) / ms, text });
+        }
       }
     }
   } catch { /* se devuelve lo que se tenga */ }
