@@ -5,7 +5,7 @@ import { section, slider, toggle } from '../controls.js';
 import { importFile } from '../media.js';
 import { addMediaToTimeline } from '../actions.js';
 
-const STYLES = {
+export const STYLES = {
   none: ['Libre', ''],
   photo: ['Fotorrealista', 'photorealistic, professional photography, natural light, 50mm, highly detailed'],
   cinematic: ['Cinematográfico', 'cinematic film still, dramatic lighting, shallow depth of field, color graded'],
@@ -22,12 +22,12 @@ function genSize() {
   return { w: Math.round((W * k) / 16) * 16, h: Math.round((H * k) / 16) * 16 };
 }
 
-function imageUrl(prompt, seed) {
-  const { w, h: hh } = genSize();
+export function imageUrl(prompt, seed, size) {
+  const { w, h: hh } = size || genSize();
   return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${w}&height=${hh}&seed=${seed}&nologo=true&enhance=true`;
 }
 
-async function fetchImage(url) {
+export async function fetchImage(url) {
   for (const u of [`/api/media?url=${encodeURIComponent(url)}`, url]) {
     try {
       const r = await fetch(u);
