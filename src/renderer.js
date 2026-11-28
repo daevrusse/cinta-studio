@@ -25,6 +25,7 @@ export const ANIMS = {
 export const MOTIONS = {
   none: 'Sin movimiento', 'zoom-in': 'Zoom lento (acercar)', 'zoom-out': 'Zoom lento (alejar)',
   'pan-left': 'Paneo a la izquierda', 'pan-right': 'Paneo a la derecha', 'pan-up': 'Paneo hacia arriba', 'pan-down': 'Paneo hacia abajo',
+  'punch-in': 'Zoom con golpe (estilo Reels)',
 };
 
 const easeOut = (p) => 1 - Math.pow(1 - p, 3);
@@ -102,6 +103,14 @@ function motionState(item, local) {
     case 'pan-right': return { ms: 1 + k, ox: (q - 0.5) * item.w * k * 0.9, oy: 0 };
     case 'pan-up': return { ms: 1 + k, ox: 0, oy: (0.5 - q) * item.h * k * 0.9 };
     case 'pan-down': return { ms: 1 + k, ox: 0, oy: (q - 0.5) * item.h * k * 0.9 };
+    // Acercamiento lento + "golpe" de zoom a mitad de escena (interrupción de patrón).
+    case 'punch-in': {
+      const d = item.duration || 1;
+      const hit = d * 0.5;
+      const pl = local - hit;
+      const jump = pl < 0 ? 0 : 0.1 * easeOut(Math.min(1, pl / 0.12));
+      return { ms: 1.03 + 0.05 * q + jump, ox: 0, oy: 0 };
+    }
     default: return null;
   }
 }
@@ -165,7 +174,7 @@ export function layoutText(ctx, it) {
   return { lines, widths, lineH, height: lines.length * lineH, maxLineW: Math.max(0, ...widths) };
 }
 
-function drawTextBlock(ctx, it, chars = 1, alphaMul = 1) {
+function drawTextBlock(ctx, it, chars = 1, alphaMul = 1, hl = null) {
   const L = layoutText(ctx, it);
   const bg = it.bg || {};
   const pad = bg.opacity > 0 ? bg.padding || 0 : 0;
@@ -228,6 +237,66 @@ function drawTextBlock(ctx, it, chars = 1, alphaMul = 1) {
       ctx.fillRect(ux, y + it.size * 0.42, w, Math.max(2, it.size * 0.06));
     }
   });
+  if (hl && chars >= 1) drawKaraokeWord(ctx, it, L, x, align, totalH, hl);
+}
+
+// Índice de la palabra que se está diciendo. Usa tiempos por palabra si existen;
+// si no, reparte la duración según la longitud de cada palabra.
+function activeWordIndex(count, hl, lengths) {
+  if (hl.words?.length === count) {
+    const t = hl.local;
+    for (let i = count - 1; i >= 0; i--) if (t >= hl.words[i].s) return i;
+    return 0;
+  }
+  const total = lengths.reduce((a, b) => a + b, 0) || 1;
+  const target = Math.max(0, Math.min(0.9999, hl.progress)) * total;
+  let acc = 0;
+  for (let i = 0; i < count; i++) { acc += lengths[i]; if (target < acc) return i; }
+  return count - 1;
+}
+
+// Subtítulos tipo karaoke: repinta la palabra activa con el color de resaltado.
+function drawKaraokeWord(ctx, it, L, x, align, totalH, hl) {
+  const tokens = [];
+  L.lines.forEach((line, li) => {
+    const parts = line.split(/(\s+)/);
+    let prefix = '';
+    for (const p of parts) {
+      if (p && !/^\s+$/.test(p)) tokens.push({ li, word: p, prefix });
+      prefix += p;
+    }
+  });
+  if (!tokens.length) return;
+  const idx = activeWordIndex(tokens.length, hl, tokens.map((tk) => tk.word.length + 1));
+  const tk = tokens[idx];
+  const lineW = L.widths[tk.li];
+  const startX = align === 'left' ? x : align === 'right' ? x - lineW : x - lineW / 2;
+  const wx = startX + ctx.measureText(tk.prefix).width;
+  const y = -totalH / 2 + L.lineH * (tk.li + 0.5);
+  const st = it.stroke || {};
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  if (hl.box) {
+    const ww = ctx.measureText(tk.word).width;
+    const padX = it.size * 0.14;
+    ctx.fillStyle = hl.color;
+    rr(ctx, wx - padX, y - it.size * 0.6, ww + padX * 2, it.size * 1.2, it.size * 0.18);
+    ctx.fill();
+    ctx.fillStyle = hl.boxText || '#000000';
+    ctx.fillText(tk.word, wx, y);
+  } else {
+    if (st.width > 0) {
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.strokeStyle = st.color || '#000';
+      ctx.lineWidth = st.width * 2;
+      ctx.strokeText(tk.word, wx, y);
+    }
+    ctx.fillStyle = hl.color;
+    ctx.fillText(tk.word, wx, y);
+  }
+  ctx.restore();
 }
 
 // ---------- formas ----------
@@ -340,7 +409,14 @@ function drawItem(ctx, project, it, t, src) {
     const sub = subtitleItemFor(it, project);
     ctx.save();
     ctx.translate(W / 2, H * project.subtitleStyle.position);
-    drawTextBlock(ctx, sub);
+    const ss = project.subtitleStyle;
+    const hl = ss.karaoke ? {
+      color: ss.highlight || '#FFE14D', box: ss.karaokeBox, boxText: ss.karaokeBoxText,
+      progress: local / Math.max(0.01, it.duration), local, words: it.words,
+    } : null;
+    // pequeño "pop" al aparecer cada subtítulo en modo karaoke
+    if (hl && local < 0.12) { const k = 0.9 + 0.1 * easeOut(local / 0.12); ctx.scale(k, k); }
+    drawTextBlock(ctx, sub, 1, 1, hl);
     ctx.restore();
     return;
   }
