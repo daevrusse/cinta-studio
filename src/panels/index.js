@@ -5,6 +5,7 @@ import { h, icon } from '../ui.js';
 const PANELS = [
   { id: 'media', label: 'Archivos', icon: 'media', load: () => import('./media.js') },
   { id: 'auto', label: 'Auto IA', icon: 'wand', load: () => import('./autovideo.js'), badge: 'NEW' },
+  { id: 'shorts', label: 'Shorts IA', icon: 'scissors', load: () => import('./shorts.js'), badge: 'NEW' },
   { id: 'generate', label: 'Generar', icon: 'sparkles', load: () => import('./generate.js'), badge: 'IA' },
   { id: 'videos', label: 'Videos', icon: 'film', load: () => import('./stock.js').then((m) => ({ render: (c) => m.renderStock(c, 'video') })) },
   { id: 'images', label: 'Imágenes', icon: 'image', load: () => import('./stock.js').then((m) => ({ render: (c) => m.renderStock(c, 'image') })) },
