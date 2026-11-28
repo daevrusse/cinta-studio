@@ -6,11 +6,12 @@ Editor de video completo inspirado en los editores online modernos: línea de ti
 
 | Panel | Qué hace |
 |---|---|
+| **Auto IA (Idea → Video)** | Escribes una idea y la IA arma todo: guion con gancho y cierre (7 formatos), voz natural Kokoro o básica, una imagen por escena con estilo coherente, subtítulos karaoke, zoom con golpe, whoosh en los cortes, ding final, música que baja bajo la voz. Además entrega 10 títulos, descripción, etiquetas y miniatura 1280×720 para YouTube. |
 | **Archivos** | Subir video/imagen/audio (clic, arrastrar o pegar). Se guardan en el navegador (IndexedDB). Formatos que el navegador no reproduce (p. ej. MOV HEVC, AVI) se convierten a MP4 con ffmpeg.wasm. |
 | **Generar (IA)** | 4 imágenes por prompt con estilos; "Video desde un guion": una imagen por escena + movimiento Ken Burns + textos. |
 | **Videos / Imágenes** | Bibliotecas gratuitas Pexels y Pixabay con búsqueda, vista previa al pasar el mouse y descarga directa. |
 | **Texto** | Título, subtítulo, cuerpo y 12 estilos (impacto, neón, tercio inferior, máquina de escribir…). |
-| **Subtítulos** | Transcripción automática con Whisper en el navegador (3 calidades, 6 idiomas), edición de tiempos, estilos, importar/exportar SRT/VTT. |
+| **Subtítulos** | Transcripción automática con Whisper en el navegador (3 calidades, 6 idiomas), edición de tiempos, estilos (incluido karaoke: palabra activa resaltada), importar/exportar SRT/VTT. |
 | **Elementos** | 11 formas (incl. barra de progreso animada) y 48 emojis. |
 | **Audio** | Subir audio, música libre (Jamendo) con vista previa, 10 efectos de sonido sintetizados. |
 | **Voz en off** | Texto a voz con IA en el navegador (español, inglés, portugués, francés, alemán) y grabación con micrófono sincronizada. |
@@ -46,7 +47,8 @@ npx vercel dev   # incluye las funciones /api
 - **Navegador recomendado:** Chrome o Edge de escritorio (exportación H.264/AAC acelerada). Firefox y Safari recientes funcionan; si el navegador no tiene AAC, el audio se codifica con ffmpeg.wasm.
 - **IA en el navegador:** la primera vez se descargan los modelos (40–250 MB para subtítulos, ~30 MB por voz) y quedan en caché.
 - **Privacidad:** los archivos del usuario nunca salen de su equipo. Solo las búsquedas de stock y la generación de imágenes usan servicios externos.
-- La generación de imágenes usa Pollinations (gratuito, sin key); puede saturarse en horas pico.
+- La generación de imágenes y de guiones usa Pollinations (gratuito, sin key); puede saturarse en horas pico.
+- La voz natural usa Kokoro-82M (≈90 MB la primera vez, luego en caché) con un fonetizador propio de español latino (`src/es-g2p.js`). Si no carga, se usa la voz básica.
 
 ## Estructura
 
@@ -61,6 +63,9 @@ src/timeline.js     línea de tiempo
 src/preview.js      lienzo y manipulación directa
 src/properties.js   panel de propiedades
 src/export.js       WebCodecs + mp4-muxer / ffmpeg.wasm
-src/ai-worker.js    Whisper + MMS-TTS (transformers.js)
+src/ai-worker.js    Whisper + MMS-TTS + Kokoro (transformers.js)
+src/es-g2p.js       español → fonemas para Kokoro
+src/llm.js          guiones y SEO con IA (Pollinations)
+src/panels/autovideo.js  Idea → Video
 src/panels/*        paneles laterales
 ```
