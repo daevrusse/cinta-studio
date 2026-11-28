@@ -28,6 +28,7 @@ export function defaultSubtitleStyle() {
   return {
     font: 'Montserrat', size: 64, color: '#FFFFFF', bold: true, italic: false, uppercase: false,
     bgColor: '#000000', bgOpacity: 0.55, stroke: '#000000', strokeWidth: 0, position: 0.86, maxWidth: 0.86,
+    karaoke: false, highlight: '#FFE14D', karaokeBox: false, karaokeBoxText: '#000000',
   };
 }
 
