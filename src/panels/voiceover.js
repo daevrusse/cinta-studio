@@ -8,9 +8,10 @@ import { importFile } from '../media.js';
 import { addMediaToTimeline } from '../actions.js';
 import { createRecorder, stopStream, levelMeter, extFor } from '../recorder.js';
 import { pause, play } from '../player.js';
+import { ONLINE_VOICES, synthOnline, onlineEnabled } from '../tts-online.js';
 
 const VOICES = {
-  'Xenova/mms-tts-spa': 'Español',
+  'Xenova/mms-tts-spa': 'Español (básica, sin internet)',
   'Xenova/mms-tts-eng': 'Inglés',
   'Xenova/mms-tts-por': 'Portugués',
   'Xenova/mms-tts-fra': 'Francés',
@@ -39,14 +40,21 @@ export function render(root) {
     status.classList.remove('hidden');
     statusText.textContent = 'Descargando voz (solo la primera vez)…'; pb.set(0.02);
     try {
-      const out = await runAI('tts', { text, model: opts.voice, rate: opts.rate }, {
-        onProgress: downloadTracker((p) => pb.set(p * 0.5)),
-        onStage: () => { statusText.textContent = 'Generando voz…'; pb.set(0.55); },
-        onPartial: (p) => pb.set(0.55 + p * 0.45),
-      });
-      const blob = encodeWav([out.audio], out.sampling_rate);
       const name = `Voz · ${text.slice(0, 28)}${text.length > 28 ? '…' : ''}`;
-      const m = await importFile(new File([blob], 'voz.wav', { type: 'audio/wav' }), { name, source: 'tts' });
+      let m;
+      if (opts.voice.startsWith('azure:')) {
+        statusText.textContent = 'Generando voz…'; pb.set(0.4);
+        const blob = await synthOnline(text, opts.voice, opts.rate);
+        m = await importFile(new File([blob], 'voz.mp3', { type: 'audio/mpeg' }), { name, source: 'tts' });
+      } else {
+        const out = await runAI('tts', { text, model: opts.voice, rate: opts.rate }, {
+          onProgress: downloadTracker((p) => pb.set(p * 0.5)),
+          onStage: () => { statusText.textContent = 'Generando voz…'; pb.set(0.55); },
+          onPartial: (p) => pb.set(0.55 + p * 0.45),
+        });
+        const blob = encodeWav([out.audio], out.sampling_rate);
+        m = await importFile(new File([blob], 'voz.wav', { type: 'audio/wav' }), { name, source: 'tts' });
+      }
       const audio = h('audio', { controls: true, src: m.url });
       result.replaceChildren(h('div', { class: 'tts-card' }, audio,
         btn('Añadir en el cabezal', { icon: 'plus', cls: 'primary sm', onClick: () => addMediaToTimeline(m) })));
@@ -105,10 +113,19 @@ export function render(root) {
     } catch (e) { toast('No se pudo procesar la grabación', 'error'); console.error(e); }
   }
 
+  const voiceBox = h('div');
+  const drawVoices = (online) => {
+    const list = online ? { ...ONLINE_VOICES, ...VOICES } : VOICES;
+    if (online && opts.voice === 'Xenova/mms-tts-spa') opts.voice = 'azure:es-PE-CamilaNeural';
+    voiceBox.replaceChildren(sel('Voz', list, opts.voice, (v) => { opts.voice = v; }));
+  };
+  drawVoices(false);
+  onlineEnabled().then(drawVoices);
+
   root.append(
     section('Texto a voz (IA)',
-      h('p', { class: 'hint' }, 'La voz se genera en tu navegador, sin costo y sin enviar tu texto a servidores.'),
-      sel('Voz', VOICES, opts.voice, (v) => { opts.voice = v; }),
+      h('p', { class: 'hint' }, 'Las voces por país (Azure) son neuronales y envían tu texto a Microsoft. Las básicas se generan en tu navegador.'),
+      voiceBox,
       slider('Velocidad', { min: 0.6, max: 1.6, step: 0.05, value: opts.rate, unit: '×', onInput: (v) => { opts.rate = v; } }),
       ta, h('div', { class: 'row between' }, counter), genBtn, status, result),
     section('Grabar con micrófono',
