@@ -4,6 +4,16 @@ import { importFiles, importFile, fetchRemote } from '../media.js';
 import { addMediaToTimeline } from '../actions.js';
 import { synthSfx } from '../audio.js';
 import { searchStock, missingKeyNote } from './stock.js';
+import { MOODS, generateMusic } from '../music.js';
+import { state, projectDuration, changed } from '../state.js';
+
+// Genera música de fondo con la duración del proyecto y la añade al inicio a volumen bajo.
+export async function addGeneratedMusic(mood, { start = 0, duration, volume = 0.14 } = {}) {
+  const d = duration || Math.max(10, projectDuration() || 30);
+  const blob = await generateMusic({ mood, duration: d, seed: Math.floor(Math.random() * 1000) });
+  const m = await importFile(new File([blob], `musica-${mood}.wav`, { type: 'audio/wav' }), { name: `Música · ${MOODS[mood].label}`, source: 'music' });
+  return { media: m, duration: d, start, volume };
+}
 
 const SFX = [
   ['whoosh', 'Whoosh'], ['swoosh', 'Swoosh'], ['pop', 'Pop'], ['ding', 'Ding'], ['click', 'Clic'], ['tick', 'Tic'],
@@ -103,11 +113,32 @@ export function render(root) {
     return b;
   }));
 
+  let mood = 'lofi';
+  const moodChips = h('div', { class: 'chips small' });
+  const drawMoods = () => moodChips.replaceChildren(...Object.entries(MOODS).map(([k, v]) => h('button', {
+    type: 'button', class: `chip${k === mood ? ' on' : ''}`, onclick: () => { mood = k; drawMoods(); },
+  }, v.label)));
+  drawMoods();
+  const genBtn = btn('Generar y añadir música', { icon: 'music', cls: 'primary full', onClick: async () => {
+    genBtn.disabled = true;
+    try {
+      const r = await addGeneratedMusic(mood);
+      addMediaToTimeline(r.media, { at: 0 });
+      const it = state.selection && state.project.tracks.flatMap((t) => t.items).find((i) => i.id === state.selection);
+      if (it) { it.volume = r.volume; it.fadeOut = 1.5; changed(); }
+      toast('Música añadida al inicio', 'success');
+    } catch (e) { console.error(e); toast(`No se pudo generar: ${e.message}`, 'error'); } finally { genBtn.disabled = false; }
+  } });
+  const genMusic = h('div', { class: 'gen-music' }, moodChips, genBtn);
+
   root.append(
     h('button', { type: 'button', class: 'dropzone slim', onclick: () => fileIn.click() }, icon('upload', 18), h('span', null, 'Subir audio o música'), fileIn),
     h('h3', { class: 'panel-sub' }, 'Música libre de derechos'),
     h('div', { class: 'search' }, icon('search', 16), input), moods, status, list, moreBtn,
     h('p', { class: 'credit' }, 'Música de ', h('a', { href: 'https://www.jamendo.com', target: '_blank', rel: 'noopener' }, 'Jamendo'), ' (licencias Creative Commons; revisa la licencia de cada tema para uso comercial).'),
+    h('h3', { class: 'panel-sub' }, 'Música generada (sin licencias)'),
+    h('p', { class: 'hint' }, 'Se crea en tu navegador con la duración de tu video y se añade al inicio a volumen bajo.'),
+    genMusic,
     h('h3', { class: 'panel-sub' }, 'Efectos de sonido'),
     h('p', { class: 'hint' }, 'Clic para escuchar · "+" para añadir en el cabezal.'),
     sfxGrid);
