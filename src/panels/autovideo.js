@@ -17,6 +17,8 @@ import { KARAOKE_STYLE } from './subtitles.js';
 import { seek } from '../player.js';
 import { transcribe } from '../transcribe.js';
 import { ONLINE_VOICES, synthOnline, onlineEnabled } from '../tts-online.js';
+import { addGeneratedMusic } from './audio.js';
+import { MOODS } from '../music.js';
 
 const FORMATS = {
   explainer: ['Explicativo', 'Explica UNA idea concreta y útil, paso a paso, con un ejemplo real.', 'cinematic'],
@@ -35,11 +37,14 @@ const VOICES = {
   'mms:Xenova/mms-tts-spa': 'Básica (más robótica)',
 };
 
+// Estilo de música generada según el formato del video
+const FORMAT_MOOD = { explainer: 'corporativo', didyouknow: 'lofi', top3: 'energia', story: 'calma', motivation: 'calma', versus: 'alegre', business: 'corporativo' };
+
 const DURATIONS = { 30: '30 s (Short)', 45: '45 s (Short)', 60: '60 s (Short)', 90: '90 s', 180: '3 min (YouTube)' };
 
 const opts = {
   format: 'explainer', duration: 45, aspect: '9:16', style: 'cinematic', voice: 'azure:es-PE-CamilaNeural', rate: 1.1,
-  karaoke: true, punch: true, whoosh: true, ding: true, progressBar: false, music: '', musicVol: 12,
+  karaoke: true, punch: true, whoosh: true, ding: true, flash: true, progressBar: false, music: 'auto', musicVol: 12,
 };
 
 // Fórmula de estilo de un video de referencia ("Copiar estilo"). Solo estructura, nunca contenido.
@@ -233,11 +238,11 @@ export function render(root) {
   // música: pistas de audio de la biblioteca
   const musicBox = h('div');
   const drawMusic = () => {
-    const list = { '': 'Sin música' };
+    const list = { auto: 'Generada automáticamente (según el formato)', '': 'Sin música' };
     for (const m of state.media.values()) if (m.type === 'audio' && m.source !== 'tts' && m.source !== 'sfx') list[m.id] = m.name;
-    if (opts.music && !list[opts.music]) opts.music = '';
+    if (opts.music && !list[opts.music]) opts.music = 'auto';
     musicBox.replaceChildren(sel('Música de fondo', list, opts.music, (v) => { opts.music = v; }),
-      h('p', { class: 'hint' }, 'Sube tu pista en Archivos o elígela en Audio; aparecerá aquí. Se baja sola debajo de la voz.'));
+      h('p', { class: 'hint' }, 'La música generada se crea sin licencias con la duración del video. También puedes elegir una pista tuya de la biblioteca.'));
   };
   drawMusic();
   on((what) => { if (what === 'media') drawMusic(); });
@@ -435,6 +440,7 @@ export function render(root) {
     const voTrack = insertTrack(newTrack('audio'));
     const fxTrack = Object.keys(sfx).length ? insertTrack(newTrack('audio')) : null;
 
+    const fx = [];
     const motions = opts.punch ? ['punch-in', 'zoom-in', 'punch-in', 'pan-right', 'punch-in', 'zoom-out', 'punch-in', 'pan-left'] : ['zoom-in', 'pan-right', 'zoom-out', 'pan-left'];
     let t = t0, first = null;
     sc.forEach((s, i) => {
@@ -455,12 +461,16 @@ export function render(root) {
       // subtítulos cortos repartidos según la longitud de cada fragmento
       const chunks = chunkWords(s.narracion, opts.karaoke ? 3 : 6);
       const totalChars = chunks.reduce((a, c) => a + c.length + 1, 0) || 1;
+      // mientras el texto grande del gancho está en pantalla no se muestran subtítulos (evita texto doble)
+      const hookEnd = i === 0 && script.gancho ? t0 + Math.min(3, dur) : -1;
       let st = t + 0.05;
       for (const c of chunks) {
         const d = Math.max(0.35, (vd * (c.length + 1)) / totalChars);
-        placeItem(defaultSubtitle(c, st, Math.min(d, t + dur - st)), {});
+        if (st + d * 0.5 > hookEnd) placeItem(defaultSubtitle(c, Math.max(st, hookEnd), Math.min(d, t + dur - st)), {});
         st += d;
       }
+      // destello blanco en cada corte
+      if (opts.flash && i > 0) fx.push(defaultShape('rect', { start: t, duration: 0.22, x: W / 2, y: H / 2, w: W, h: H, fill: '#FFFFFF', opacity: 0.85, anim: { in: 'none', out: 'fade', inDur: 0, outDur: 0.2, motion: 'none' } }));
       if (sfx.whoosh && i > 0) fxTrack.items.push(makeMediaItem(sfx.whoosh, { start: Math.max(0, t - 0.3), volume: 0.28 }));
       if (sfx.ding && i === n - 1) fxTrack.items.push(makeMediaItem(sfx.ding, { start: t + 0.1, volume: 0.32 }));
       t += dur;
@@ -473,15 +483,20 @@ export function render(root) {
         text: script.gancho, start: t0, duration: Math.min(3, vt.items[0]?.duration || 3), x: W / 2, y: H * (W < H ? 0.2 : 0.16), w: Math.round(W * 0.86),
         font: 'Anton', bold: false, uppercase: true, size: Math.round(Math.min(W, H) * 0.1), color: '#FFFFFF',
         stroke: { color: '#000000', width: Math.round(Math.min(W, H) * 0.008) + 4 },
-        anim: { in: 'pop', out: 'fade', inDur: 0.35, outDur: 0.3, motion: 'none' },
+        anim: { in: 'bounce', out: 'fade', inDur: 0.55, outDur: 0.3, motion: 'zoom-in' },
       }));
     }
+    for (const f of fx) tt.items.push(f);
     if (opts.progressBar) tt.items.push(defaultShape('progress', { start: t0, duration: total, fill: '#FFE14D' }));
     if (!tt.items.length) p.tracks.splice(p.tracks.indexOf(tt), 1);
     if (fxTrack && !fxTrack.items.length) p.tracks.splice(p.tracks.indexOf(fxTrack), 1);
 
-    // música en bucle, baja debajo de la voz
-    const mm = opts.music && state.media.get(opts.music);
+    // música: generada automáticamente o una pista de la biblioteca, en bucle y baja debajo de la voz
+    let mm = opts.music && opts.music !== 'auto' && state.media.get(opts.music);
+    if (opts.music === 'auto') {
+      setStatus('Componiendo la música de fondo…', 0.97);
+      try { mm = (await addGeneratedMusic(FORMAT_MOOD[opts.format] || 'lofi', { duration: total + 1 })).media; } catch (e) { console.warn('Música no generada', e); }
+    }
     if (mm?.duration) {
       const mt = insertTrack(newTrack('audio'));
       let mStart = t0;
@@ -553,6 +568,7 @@ export function render(root) {
       toggle('Zoom con golpe en las escenas', opts.punch, (v) => { opts.punch = v; }),
       toggle('Whoosh en cada corte', opts.whoosh, (v) => { opts.whoosh = v; }),
       toggle('Ding en el cierre', opts.ding, (v) => { opts.ding = v; }),
+      toggle('Destello en cada corte', opts.flash, (v) => { opts.flash = v; }),
       toggle('Barra de progreso', opts.progressBar, (v) => { opts.progressBar = v; }),
       musicBox,
       slider('Volumen de la música', { min: 0, max: 60, value: opts.musicVol, unit: '%', onInput: (v) => { opts.musicVol = v; } })),
