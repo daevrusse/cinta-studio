@@ -16,6 +16,7 @@ import { setAspect } from './canvas.js';
 import { KARAOKE_STYLE } from './subtitles.js';
 import { seek } from '../player.js';
 import { transcribe } from '../transcribe.js';
+import { ONLINE_VOICES, synthOnline, onlineEnabled } from '../tts-online.js';
 
 const FORMATS = {
   explainer: ['Explicativo', 'Explica UNA idea concreta y útil, paso a paso, con un ejemplo real.', 'cinematic'],
@@ -28,15 +29,16 @@ const FORMATS = {
 };
 
 const VOICES = {
-  'kokoro:ef_dora': 'Dora · mujer (natural, beta)',
-  'kokoro:em_alex': 'Alex · hombre (natural, beta)',
-  'mms:Xenova/mms-tts-spa': 'Básica (rápida, más robótica)',
+  ...ONLINE_VOICES,
+  'kokoro:ef_dora': 'Dora · sin internet (beta)',
+  'kokoro:em_alex': 'Alex · sin internet (beta)',
+  'mms:Xenova/mms-tts-spa': 'Básica (más robótica)',
 };
 
 const DURATIONS = { 30: '30 s (Short)', 45: '45 s (Short)', 60: '60 s (Short)', 90: '90 s', 180: '3 min (YouTube)' };
 
 const opts = {
-  format: 'explainer', duration: 45, aspect: '9:16', style: 'cinematic', voice: 'kokoro:ef_dora', rate: 1.08,
+  format: 'explainer', duration: 45, aspect: '9:16', style: 'cinematic', voice: 'azure:es-PE-CamilaNeural', rate: 1.1,
   karaoke: true, punch: true, whoosh: true, ding: true, progressBar: false, music: '', musicVol: 12,
 };
 
@@ -155,6 +157,12 @@ async function synth(text, voiceKey, rate, onProgress) {
   const hit = voiceCache.get(key);
   if (hit && state.media.has(hit.id)) return hit;
   const [engine, id] = voiceKey.split(':');
+  if (engine === 'azure') {
+    const blob = await synthOnline(text, voiceKey, rate);
+    const m = await importFile(new File([blob], 'voz.mp3', { type: 'audio/mpeg' }), { name: `Voz · ${text.slice(0, 26)}…`, source: 'tts' });
+    voiceCache.set(key, m);
+    return m;
+  }
   const out = engine === 'kokoro'
     ? await runAI('kokoro', { text, voice: id, rate, lang: 'es' }, { onProgress })
     : await runAI('tts', { text, model: id, rate }, { onProgress });
@@ -241,6 +249,17 @@ export function render(root) {
 
   const scriptBox = h('div');
   const seoBox = h('div');
+
+  // ---- voz: las voces online solo aparecen si la clave de Azure está configurada ----
+  const voiceBox = h('div');
+  const drawVoices = (online) => {
+    const list = online ? VOICES : Object.fromEntries(Object.entries(VOICES).filter(([k]) => !k.startsWith('azure:')));
+    if (!list[opts.voice]) opts.voice = Object.keys(list)[0];
+    voiceBox.replaceChildren(sel('Voz', list, opts.voice, (v) => { opts.voice = v; }),
+      online ? null : h('p', { class: 'hint' }, 'Para voces más naturales (Camila y Alex de Perú, y más) configura una clave gratuita de Azure Speech. Ver la documentación.'));
+  };
+  drawVoices(false);
+  onlineEnabled().then(drawVoices);
 
   // ---- copiar estilo ----
   const refUrl = h('input', { type: 'text', class: 'text-in', placeholder: 'https://www.youtube.com/shorts/…' });
@@ -347,7 +366,7 @@ export function render(root) {
     const images = new Array(n);
     let vDone = 0, iDone = 0;
     const report = () => setStatus(`Voz ${vDone}/${n} · Imágenes ${iDone}/${n}…`, 0.08 + 0.85 * ((vDone + iDone) / (2 * n)));
-    setStatus('Preparando la voz (la primera vez descarga el modelo, ~90 MB)…', 0.08);
+    setStatus('Generando la voz…', 0.08);
 
     // el formato se aplica antes de generar imágenes para que salgan con la proporción correcta
     if (state.project.aspect !== opts.aspect) { checkpoint(); setAspect(opts.aspect); emit('aspect'); changed(); }
@@ -359,6 +378,12 @@ export function render(root) {
         try {
           voices[i] = await synth(sc[i].narracion, voiceKey, opts.rate, dl);
         } catch (e) {
+          if (voiceKey.startsWith('azure')) {
+            console.warn('La voz online falló, se usa la voz sin internet', e);
+            toast(`Voz online no disponible (${e.message}); sigo con la voz sin internet.`, 'info', 7000);
+            voiceKey = /Neural$/.test(voiceKey) && /(Alex|Jorge|Gonzalo|Tomas|Alvaro)/.test(voiceKey) ? 'kokoro:em_alex' : 'kokoro:ef_dora';
+            i--; continue;
+          }
           if (voiceKey.startsWith('kokoro')) {
             console.warn('Kokoro falló, se usa la voz básica', e);
             toast('La voz natural no cargó en este navegador; uso la voz básica.', 'info', 6000);
@@ -522,7 +547,7 @@ export function render(root) {
       sel('Pantalla', { '9:16': 'Vertical 9:16 (Shorts, Reels, TikTok)', '16:9': 'Horizontal 16:9 (YouTube)' }, opts.aspect, (v) => { opts.aspect = v; }),
       h('label', { class: 'mini-label' }, 'Estilo de imagen'), styleChips),
     section('Voz y edición',
-      sel('Voz', VOICES, opts.voice, (v) => { opts.voice = v; }),
+      voiceBox,
       slider('Velocidad de la voz', { min: 0.8, max: 1.3, step: 0.02, value: opts.rate, fmt: (v) => `${v}×`, onInput: (v) => { opts.rate = v; } }),
       toggle('Subtítulos karaoke (palabra resaltada)', opts.karaoke, (v) => { opts.karaoke = v; }),
       toggle('Zoom con golpe en las escenas', opts.punch, (v) => { opts.punch = v; }),
